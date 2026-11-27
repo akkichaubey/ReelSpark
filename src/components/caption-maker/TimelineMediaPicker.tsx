@@ -13,20 +13,24 @@ export function TimelineMediaPicker({
   title,
   subtitle,
   imageOnly = false,
+  allowAnyMedia = false,
   assets,
   onAdd,
   onUpload,
   onDelete,
+  onToggleFavorite,
   onClose,
 }: {
   track?: TimelineTrack;
   title?: string;
   subtitle?: string;
   imageOnly?: boolean;
+  allowAnyMedia?: boolean;
   assets: TimelineAsset[];
   onAdd: (assetId: string) => void;
   onUpload: (asset: TimelineAsset) => void;
   onDelete?: (assetId: string) => void | Promise<void>;
+  onToggleFavorite?: () => void;
   onClose: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -38,7 +42,18 @@ export function TimelineMediaPicker({
   const [assetToDelete, setAssetToDelete] = useState<TimelineAsset | null>(null);
   const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'video' | 'image' | 'audio' | 'favorite'>('all');
+  const [favoriteOverrides, setFavoriteOverrides] = useState<Record<string, boolean>>({});
   const busy = progress !== null || deleting !== null;
+
+  const visualTrackOnly = !allowAnyMedia && Boolean(track && ["video", "intro", "overlay"].includes(track.kind));
+  const audioTrackOnly = !allowAnyMedia && Boolean(track && ["audio", "music"].includes(track.kind));
+  const acceptTypes = imageOnly
+    ? "image/*,.jpg,.jpeg,.png,.webp,.svg,.gif,.avif,.bmp,.ico,.tiff,.tif,.heic,.heif"
+    : visualTrackOnly
+      ? "video/*,image/*,.mp4,.mov,.webm,.mkv,.avi,.jpg,.jpeg,.png,.webp,.svg,.gif,.avif,.bmp"
+      : audioTrackOnly
+        ? "audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.mp4,.mov,.webm,.mkv,.avi"
+        : "image/*,video/*,audio/*";
 
   const confirmDelete = async () => {
     if (!assetToDelete || !onDelete) return;
@@ -71,14 +86,24 @@ export function TimelineMediaPicker({
     setProgress(0);
     setError("");
     try {
-      const isImageFile = file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg|avif|bmp|ico|tiff?|heic)$/i.test(file.name);
+      const isImageFile = file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg|avif|bmp|ico|tiff?|heic|heif)$/i.test(file.name);
+      const isVideoFile = file.type.startsWith("video/") || /\.(mp4|mov|webm|mkv|avi)$/i.test(file.name);
       const type = imageOnly
         ? "image"
         : isImageFile
           ? "image"
-          : file.type.startsWith("video/") || /\.(mp4|mov|webm|mkv)$/i.test(file.name)
+          : isVideoFile
             ? "video"
             : "audio";
+      if (imageOnly && !isImageFile) {
+        throw new Error("Choose an image file (JPG, PNG, WEBP, GIF, or AVIF).");
+      }
+      if (visualTrackOnly && type === "audio") {
+        throw new Error("This track only accepts video or image files.");
+      }
+      if (audioTrackOnly && type === "image") {
+        throw new Error("Audio tracks only accept audio or video files.");
+      }
       const result = await uploadFileWithProgress<{
         success?: boolean; error?: string; asset?: ImageAsset | AudioAsset; type?: "image" | "video" | "audio";
       }>("/api/caption-maker/upload", file, setProgress, type, request.signal);
@@ -103,10 +128,17 @@ export function TimelineMediaPicker({
     }
   };
 
+  const resolvedAssets = useMemo(() => (
+    assets.map(asset => {
+      const key = asset.fileUrl || asset.id;
+      return key in favoriteOverrides ? { ...asset, isFavorite: favoriteOverrides[key] } : asset;
+    })
+  ), [assets, favoriteOverrides]);
+
   const filteredAssets = useMemo(() => {
     let list = imageOnly
-      ? assets.filter(a => a.mediaType === "image" || /\.(jpe?g|png|webp|svg|gif|avif|bmp|ico|tiff?|heic)$/i.test(a.fileName || a.fileUrl))
-      : assets;
+      ? resolvedAssets.filter(a => a.mediaType === "image" || /\.(jpe?g|png|webp|svg|gif|avif|bmp|ico|tiff?|heic)$/i.test(a.fileName || a.fileUrl))
+      : resolvedAssets;
 
     if (!imageOnly) {
       if (mediaFilter === 'favorite') {
@@ -116,15 +148,15 @@ export function TimelineMediaPicker({
       }
     }
     return list;
-  }, [assets, imageOnly, mediaFilter]);
+  }, [resolvedAssets, imageOnly, mediaFilter]);
 
   const counts = useMemo(() => ({
-    all: assets.length,
-    favorite: assets.filter(a => Boolean(a.isFavorite)).length,
-    video: assets.filter(a => a.mediaType === 'video').length,
-    image: assets.filter(a => a.mediaType === 'image').length,
-    audio: assets.filter(a => a.mediaType === 'audio').length,
-  }), [assets]);
+    all: resolvedAssets.length,
+    favorite: resolvedAssets.filter(a => Boolean(a.isFavorite)).length,
+    video: resolvedAssets.filter(a => a.mediaType === 'video').length,
+    image: resolvedAssets.filter(a => a.mediaType === 'image').length,
+    audio: resolvedAssets.filter(a => a.mediaType === 'audio').length,
+  }), [resolvedAssets]);
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
@@ -209,8 +241,9 @@ export function TimelineMediaPicker({
         {/* Media Grid */}
         <div className="grid min-h-0 grid-cols-2 gap-3 overflow-auto sm:grid-cols-3 max-h-[46vh] p-1">
           {filteredAssets.map((asset, index) => {
-            const compatible = track ? compatibleAsset(track.kind, asset) : true;
+            const compatible = allowAnyMedia ? true : track ? compatibleAsset(track.kind, asset) : true;
             const Icon = asset.mediaType === "audio" ? Music : asset.mediaType === "video" ? Film : ImageIcon;
+            const favKey = asset.fileUrl || asset.id;
             return (
               <div key={`${asset.id}_${asset.fileUrl || ''}_${index}`} className="relative min-w-0 group">
                 {/* Favorite Star Button */}
@@ -220,15 +253,21 @@ export function TimelineMediaPicker({
                   title={asset.isFavorite ? 'Remove from favorites' : 'Mark as favorite'}
                   onClick={async (e) => {
                     e.stopPropagation();
-                    const nextFav = !asset.isFavorite;
-                    asset.isFavorite = nextFav;
+                    const prevFav = Boolean(asset.isFavorite);
+                    const nextFav = !prevFav;
+                    setFavoriteOverrides(prev => ({ ...prev, [favKey]: nextFav }));
                     try {
-                      await fetch('/api/caption-maker/media', {
+                      const res = await fetch('/api/caption-maker/media', {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ fileUrl: asset.fileUrl, isFavorite: nextFav }),
                       });
-                    } catch {}
+                      if (!res.ok) throw new Error('Could not update favorite status.');
+                      onToggleFavorite?.();
+                    } catch (cause) {
+                      setFavoriteOverrides(prev => ({ ...prev, [favKey]: prevFav }));
+                      setError(cause instanceof Error ? cause.message : 'Could not update favorite status.');
+                    }
                   }}
                   className={`absolute left-1.5 top-1.5 z-10 p-1 rounded-md backdrop-blur-md transition-all cursor-pointer ${
                     asset.isFavorite
@@ -302,12 +341,12 @@ export function TimelineMediaPicker({
 
         {/* Upload Bottom Action */}
         <div className="border-t border-zinc-800 pt-3">
-          <input ref={input} type="file" hidden accept={imageOnly ? "image/*,.jpg,.jpeg,.png,.webp,.svg,.gif,.avif,.bmp" : "image/*,video/*,audio/*"}
+          <input ref={input} type="file" hidden accept={acceptTypes}
             onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void upload(file); }}/>
           <Button type="button" disabled={busy || Boolean(track?.locked)} onClick={() => input.current?.click()}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 font-semibold text-black hover:bg-amber-300 disabled:opacity-50 transition-colors cursor-pointer shadow-md">
             <Upload size={16}/>
-            {deleting ? "Deleting media…" : progress !== null ? progress >= 100 ? "Processing media…" : `Uploading ${progress}%…` : imageOnly ? "Upload new image to library" : "Upload new image or video to library"}
+            {deleting ? "Deleting media…" : progress !== null ? progress >= 100 ? "Processing media…" : `Uploading ${progress}%…` : imageOnly ? "Upload new image to library" : visualTrackOnly ? "Upload new video or image to library" : audioTrackOnly ? "Upload new audio or video to library" : "Upload video, audio, or image to library"}
           </Button>
           <p className="mt-2 text-center text-[11px] text-zinc-500">
             Uploaded files persist in your library across reels until you explicitly delete them.

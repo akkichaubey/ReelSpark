@@ -1,5 +1,19 @@
 # Reel Maker multi-track timeline
 
+## Empty timeline audio/video selection and Media Library hardening (2026-11-27)
+
+On an empty Reel Maker timeline, the `Main video` lane exposes **Upload Video / Audio** (which opens the direct device upload flow and **Video Import Mode** modal for videos, or routes uploaded audio/images to the appropriate track) and **Choose Media** (which opens the account Media Library picker with audio, video, and image selection enabled). Picking or uploading an audio file from this starter flow automatically routes it to an unlocked audio track and sets `Main video` to `audio_only` mode instead of throwing `"Media is not compatible with the video track."`; picking or uploading a video with audio populates both the video track and a companion voice clip on the audio track. Strict track compatibility and track-scoped `<input accept>` filters remain enforced when adding media to a specific track via `+` or **Change Background**.
+
+Related hardening in this update:
+- `TimelineMediaPicker` uses reactive local override state + parent callback for favorite toggles instead of mutating props in place, and refreshes parent `userMediaLibrary` on upload/favorite/delete.
+- `caption-maker` checks locked-track references for all matching `fileUrl` items before calling `DELETE /api/caption-maker/media`, surfaces thumbnail picker deletion failures, and gates library pre-fetching on an authenticated session.
+- `GET/PATCH/DELETE /api/caption-maker/media` removes `.owner.json` auto-claiming, rejects `PATCH` outside `caption-maker/asset_*`, preserves original file extensions when renaming titles containing dots, excludes `asset_preview_*` from the D1 cloud query, and propagates `deletePrivateMedia` errors rather than leaving orphaned cloud backups.
+
+Verification (2026-11-27):
+- **PASS** `npm run typecheck`, `npm run lint` (0 errors), `npm run build` (59/59 routes), and timeline routing/lock/rename unit assertions.
+- **PASS (partial UI)** Live browser inspection on `/reel-maker` (`1280×800`) confirmed `Upload Video / Audio`, `Choose Media`, and the unlocked audio/video/image picker modal open/close without console errors.
+- **NOT RUN** Interactive device upload/drag-drop, Audio/Video/Caption playback/export E2E in browser, and Linux container render.
+
 ## Audio Only background picker (2026-11-18)
 
 On Caption Maker's Audio Only main video track, **Change Background** opens the

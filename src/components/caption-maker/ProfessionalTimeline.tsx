@@ -137,6 +137,7 @@ export function ProfessionalTimeline({
   onOpenTrackPanel,
   trackSettingsTarget,
   userMediaLibrary = [],
+  onLibraryMutated,
 }: {
   project: CaptionProject;
   currentTime: number;
@@ -164,6 +165,7 @@ export function ProfessionalTimeline({
   onOpenTrackPanel?: (kind: TrackKind) => void;
   trackSettingsTarget?: HTMLDivElement | null;
   userMediaLibrary?: TimelineAsset[];
+  onLibraryMutated?: () => void;
 }) {
   const base = useMemo(() => timelineFromProject(project), [project]);
   const [draft, setDraft] = useState<ReelTimeline | null>(null);
@@ -221,6 +223,7 @@ export function ProfessionalTimeline({
   const [simple, setSimple] = useState(false);
   const [error, setError] = useState("");
   const [mediaTrackId, setMediaTrackId] = useState<string | null>(null);
+  const [mediaPickerAny, setMediaPickerAny] = useState(false);
   const [backgroundTrackId, setBackgroundTrackId] = useState<string | null>(null);
   const [inspector, setInspector] = useState<TimelineClip | null>(null);
   const [motionClipboard, setMotionClipboard] = useState<ClipMotion | null>(null);
@@ -514,6 +517,109 @@ export function ProfessionalTimeline({
     if (state?.moved && state.error) setError(state.error);
     else if (state?.moved && state.next) run(() => state.next!);
   };
+  const computeClipDuration = (asset?: TimelineAsset) =>
+    Math.max(
+      Math.floor(1000 / timeline.fps),
+      Math.floor(
+        (Math.floor(
+          ((asset?.mediaType === "image" ? 3000 : asset?.durationMs || 3000) *
+            timeline.fps) /
+            1000,
+        ) *
+          1000) /
+          timeline.fps,
+      ),
+    );
+
+  const calculateFitZoom = (durationMs: number, containerWidth: number) =>
+    Math.max(5, Math.min(200, (containerWidth - 160) / (durationMs / 1000 + 2)));
+
+  const placeMediaAsset = (
+    requestedTrack: TimelineTrack,
+    asset: TimelineAsset,
+    allAssetsList: TimelineAsset[],
+    startMs: number,
+    allowRouteToAudio = false,
+  ) =>
+    run(() => {
+      const normalizedAssets = allAssetsList.map((item) =>
+        previews[item.id]?.sourceUrl === item.fileUrl
+          ? { ...item, hasAudio: previews[item.id].hasAudio }
+          : item,
+      );
+      const resolvedAsset = normalizedAssets.find((item) => item.id === asset.id) || asset;
+      const clipDuration = computeClipDuration(resolvedAsset);
+
+      let nextTracks = [...timeline.tracks];
+      let targetTrack = requestedTrack;
+
+      if (allowRouteToAudio && resolvedAsset.mediaType === "audio") {
+        let audioTarget = nextTracks.find(
+          (t) => !t.locked && ["audio", "music"].includes(t.kind),
+        );
+        if (!audioTarget) {
+          audioTarget = {
+            ...createTimelineTrack("audio", "Main audio / Voice"),
+            id: makeTimelineId("track_audio"),
+          };
+          nextTracks = [...nextTracks, audioTarget];
+        }
+        if (
+          requestedTrack.kind === "video" &&
+          !timeline.clips.some((c) => c.trackId === requestedTrack.id)
+        ) {
+          nextTracks = nextTracks.map((t) =>
+            t.id === requestedTrack.id ? { ...t, mainVideoMode: "audio_only" as const } : t,
+          );
+        }
+        targetTrack = audioTarget;
+      }
+
+      if (targetTrack.locked) throw new Error("Unlock this track first.");
+      if (targetTrack.kind !== "text" && !compatibleAsset(targetTrack.kind, resolvedAsset)) {
+        throw new Error("Choose compatible media for this track.");
+      }
+
+      const clipStart = frameTime(
+        targetTrack.id === requestedTrack.id ? startMs : trackEnds.get(targetTrack.id) || 0,
+        timeline.fps,
+      );
+      const clip = createTimelineClip(targetTrack, resolvedAsset, clipStart, clipDuration);
+      const nextClips = [...timeline.clips, clip];
+
+      if (
+        allowRouteToAudio &&
+        targetTrack.kind === "video" &&
+        resolvedAsset.mediaType === "video" &&
+        resolvedAsset.hasAudio !== false &&
+        getMainVideoMode(targetTrack) === "video_and_audio"
+      ) {
+        let audioTrack = nextTracks.find((t) => t.kind === "audio" && !t.locked);
+        if (!audioTrack) {
+          audioTrack = {
+            ...createTimelineTrack("audio", "Main audio / Voice"),
+            id: makeTimelineId("track_audio"),
+          };
+          nextTracks = [...nextTracks, audioTrack];
+        }
+        if (!nextClips.some((c) => c.trackId === audioTrack!.id)) {
+          nextClips.push({
+            ...createTimelineClip(audioTrack, resolvedAsset, clipStart, clipDuration),
+            name: `${resolvedAsset.fileName} (Audio)`,
+            muted: false,
+            volume: project.voiceVolume ?? 1,
+          });
+        }
+      }
+
+      return {
+        ...timeline,
+        tracks: nextTracks,
+        assets: normalizedAssets,
+        clips: nextClips,
+      };
+    });
+
   const addAsset = (
     trackId: string,
     assetId?: string,
@@ -537,20 +643,7 @@ export function ProfessionalTimeline({
         track,
         asset,
         frameTime(start, timeline.fps),
-        Math.max(
-          Math.floor(1000 / timeline.fps),
-          Math.floor(
-            (Math.floor(
-              ((asset?.mediaType === "image"
-                ? 3000
-                : asset?.durationMs || 3000) *
-                timeline.fps) /
-                1000,
-            ) *
-              1000) /
-              timeline.fps,
-          ),
-        ),
+        computeClipDuration(asset),
       );
       return { ...timeline, assets: all, clips: [...timeline.clips, clip] };
     });
@@ -691,7 +784,7 @@ export function ProfessionalTimeline({
         }
 
         const nextAssets = [
-          ...projectTimelineAssets(project).filter((a) => a.id !== timelineAsset.id),
+          ...allAvailableAssets.filter((a) => a.id !== timelineAsset.id),
           timelineAsset,
         ];
 
@@ -703,6 +796,7 @@ export function ProfessionalTimeline({
         };
       });
 
+      onLibraryMutated?.();
       if (isTimelineEmpty) {
         onSeek(0);
       }
@@ -1336,6 +1430,17 @@ export function ProfessionalTimeline({
         </div>
       </form>
   ) : null;
+
+  const activeBackgroundTrack = backgroundTrackId
+    ? timeline.tracks.find((t) => t.id === backgroundTrackId) || null
+    : null;
+  const activeBackgroundVisuals = activeBackgroundTrack
+    ? allAvailableAssets.filter((asset) => asset.mediaType === "image" || asset.mediaType === "video")
+    : [];
+  const activeMediaTrack = mediaTrackId
+    ? timeline.tracks.find((t) => t.id === mediaTrackId) || null
+    : null;
+  const allowRouteToAudio = Boolean(mediaPickerAny && activeMediaTrack?.kind === "video");
 
   return (
     <section
@@ -2087,7 +2192,10 @@ export function ProfessionalTimeline({
                         cancelHover();
                         if (track.kind === "text") addAsset(track.id, undefined, trackEnds.get(track.id) || 0);
                         else if (track.kind === "captions") onEditCaptions();
-                        else setMediaTrackId(track.id);
+                        else {
+                          setMediaPickerAny(false);
+                          setMediaTrackId(track.id);
+                        }
                       }}
                       style={{ left: (trackEnds.get(track.id) || 0) * px + 16 }}
                       className="absolute top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md border border-dashed border-zinc-600 text-zinc-400 transition-colors hover:border-amber-400 hover:bg-amber-400/10 hover:text-amber-300 focus-visible:outline focus-visible:outline-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
@@ -2107,7 +2215,7 @@ export function ProfessionalTimeline({
                             type="button"
                             size="sm"
                             aria-label="Upload Background Video or Image"
-                            onClick={() => setMediaTrackId(track.id)}
+                            onClick={() => triggerBackgroundMediaUpload(track.id)}
                             className="flex items-center gap-1.5 rounded bg-cyan-500 hover:bg-cyan-400 px-2.5 py-1 text-[10px] font-bold text-zinc-950 transition-colors cursor-pointer shadow"
                           >
                             <Upload size={11} />
@@ -2118,7 +2226,11 @@ export function ProfessionalTimeline({
                             size="sm"
                             variant="outline"
                             aria-label="Choose background from media library"
-                            onClick={() => setMediaTrackId(track.id)}
+                            onClick={() => {
+                              setError("");
+                              setMediaPickerAny(false);
+                              setMediaTrackId(track.id);
+                            }}
                             className="rounded border-zinc-700 bg-zinc-800 hover:bg-zinc-700 px-2 py-1 text-[10px] font-medium text-zinc-200 transition-colors"
                           >
                             Choose Media
@@ -2127,11 +2239,11 @@ export function ProfessionalTimeline({
                             type="button"
                             size="sm"
                             variant="ghost"
-                            aria-label="Restore Original Video"
+                            aria-label={originalVideoAsset ? "Restore Original Video" : "Switch to Video Mode"}
                             onClick={() => handleSwitchMainVideoMode(track.id, "video_and_audio")}
                             className="text-[10px] text-zinc-400 hover:text-amber-300"
                           >
-                            Restore Original Video
+                            {originalVideoAsset ? "Restore Original Video" : "Switch to Video Mode"}
                           </Button>
                         </div>
                       )}
@@ -2140,18 +2252,22 @@ export function ProfessionalTimeline({
                           <Button
                             type="button"
                             size="sm"
-                            aria-label="Upload Video"
-                            onClick={() => setMediaTrackId(track.id)}
+                            aria-label="Upload Video or Audio"
+                            onClick={() => directUploadRef.current?.click()}
                             className="h-7 px-3 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-lg shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <Film size={12} />
-                            <span>Upload Main Video</span>
+                            <span>Upload Video / Audio</span>
                           </Button>
                           <Button
                             type="button"
                             size="sm"
-                            aria-label="Choose Video"
-                            onClick={() => setMediaTrackId(track.id)}
+                            aria-label="Choose Media"
+                            onClick={() => {
+                              setError("");
+                              setMediaPickerAny(timeline.clips.length === 0);
+                              setMediaTrackId(track.id);
+                            }}
                             className="h-7 px-2.5 text-xs font-medium border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white rounded-lg flex items-center gap-1.5"
                           >
                             <span>Choose Media</span>
@@ -2175,7 +2291,11 @@ export function ProfessionalTimeline({
                           type="button"
                           size="sm"
                           aria-label="Add Audio"
-                          onClick={() => setMediaTrackId(track.id)}
+                          onClick={() => {
+                            setError("");
+                            setMediaPickerAny(false);
+                            setMediaTrackId(track.id);
+                          }}
                           className="h-7 px-2.5 text-xs font-medium border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white rounded-lg flex items-center gap-1.5"
                         >
                           <Plus size={12} />
@@ -2437,81 +2557,81 @@ export function ProfessionalTimeline({
             : "Original project · edits enable composition"}
         </span>
       </div>
-      {backgroundTrackId && (() => {
-        const track = timeline.tracks.find(track => track.id === backgroundTrackId);
-        if (!track) return null;
-        const visuals = allAvailableAssets.filter(asset => asset.mediaType === "image" || asset.mediaType === "video");
-        const selectBackground = (asset: TimelineAsset) => {
-          if (replaceBackground(track.id, asset)) setBackgroundTrackId(null);
-        };
-        return <TimelineMediaPicker key={track.id} track={track} assets={visuals}
+      {activeBackgroundTrack && (
+        <TimelineMediaPicker
+          key={activeBackgroundTrack.id}
+          track={activeBackgroundTrack}
+          assets={activeBackgroundVisuals}
           title="Change Background"
           subtitle={error || "Choose an image or video from your library, or upload one from your device."}
+          onToggleFavorite={onLibraryMutated}
           onClose={() => setBackgroundTrackId(null)}
           onAdd={assetId => {
-            const asset = visuals.find(asset => asset.id === assetId);
-            if (asset) selectBackground(asset);
+            const asset = activeBackgroundVisuals.find(item => item.id === assetId);
+            if (asset && replaceBackground(activeBackgroundTrack.id, asset)) {
+              setBackgroundTrackId(null);
+            }
           }}
-          onUpload={selectBackground}/>;
-      })()}
-      {mediaTrackId && (() => {
-        const track = timeline.tracks.find(track => track.id === mediaTrackId);
-        if (!track) return null;
-        return <TimelineMediaPicker key={track.id} track={track} assets={allAvailableAssets}
+          onUpload={asset => {
+            if (replaceBackground(activeBackgroundTrack.id, asset)) {
+              setBackgroundTrackId(null);
+            }
+            onLibraryMutated?.();
+          }}
+        />
+      )}
+      {activeMediaTrack && (
+        <TimelineMediaPicker
+          key={`${activeMediaTrack.id}_${allowRouteToAudio ? "any" : "strict"}`}
+          track={activeMediaTrack}
+          allowAnyMedia={allowRouteToAudio}
+          title={allowRouteToAudio ? "Choose or Upload Video, Audio, or Image" : undefined}
+          subtitle={allowRouteToAudio ? "Pick a video, audio file, or image from your library, or upload one below." : undefined}
+          assets={allAvailableAssets}
           onDelete={onRemoveMedia}
-          onClose={() => setMediaTrackId(null)}
+          onToggleFavorite={onLibraryMutated}
+          onClose={() => {
+            setMediaTrackId(null);
+            setMediaPickerAny(false);
+          }}
           onAdd={assetId => {
             const isTimelineEmpty = timeline.clips.length === 0;
-            const startMs = isTimelineEmpty ? 0 : (trackEnds.get(track.id) || 0);
-            addAsset(track.id, assetId, startMs);
-            if (isTimelineEmpty) {
-              onSeek(0);
-              const asset = allAvailableAssets.find(a => a.id === assetId);
-              if (asset?.durationMs && scroll.current) {
-                const totalDurationSec = asset.durationMs / 1000;
-                const fitZoom = Math.max(5, Math.min(200, (scroll.current.clientWidth - 160) / (totalDurationSec + 2)));
-                setZoom(fitZoom);
+            const startMs = isTimelineEmpty ? 0 : (trackEnds.get(activeMediaTrack.id) || 0);
+            const asset = allAvailableAssets.find(a => a.id === assetId);
+            if (!asset) return;
+            if (placeMediaAsset(activeMediaTrack, asset, allAvailableAssets, startMs, allowRouteToAudio)) {
+              if (isTimelineEmpty) {
+                onSeek(0);
+                if (asset.durationMs > 0 && scroll.current) {
+                  setZoom(calculateFitZoom(asset.durationMs, scroll.current.clientWidth));
+                }
               }
+              setMediaTrackId(null);
+              setMediaPickerAny(false);
             }
-            setMediaTrackId(null);
           }}
           onUpload={asset => {
             const isTimelineEmpty = timeline.clips.length === 0;
-            const startMs = isTimelineEmpty ? 0 : (trackEnds.get(track.id) || 0);
+            const startMs = isTimelineEmpty ? 0 : (trackEnds.get(activeMediaTrack.id) || 0);
             const all = [
               ...allAvailableAssets.filter(existing => existing.id !== asset.id),
               asset,
             ];
-            const clipDuration = Math.max(
-              Math.floor(1000 / timeline.fps),
-              Math.floor(
-                (Math.floor(
-                  ((asset.mediaType === "image" ? 3000 : asset.durationMs || 3000) * timeline.fps) / 1000
-                ) * 1000) / timeline.fps
-              )
-            );
-            const clip = createTimelineClip(
-              track,
-              asset,
-              frameTime(startMs, timeline.fps),
-              clipDuration
-            );
-            run(() => ({
-              ...timeline,
-              assets: all,
-              clips: [...timeline.clips, clip],
-            }));
-            if (isTimelineEmpty) {
-              onSeek(0);
-              if (asset.durationMs > 0 && scroll.current) {
-                const totalDurationSec = asset.durationMs / 1000;
-                const fitZoom = Math.max(5, Math.min(200, (scroll.current.clientWidth - 160) / (totalDurationSec + 2)));
-                setZoom(fitZoom);
+            const placed = placeMediaAsset(activeMediaTrack, asset, all, startMs, allowRouteToAudio);
+            onLibraryMutated?.();
+            if (placed) {
+              if (isTimelineEmpty) {
+                onSeek(0);
+                if (asset.durationMs > 0 && scroll.current) {
+                  setZoom(calculateFitZoom(asset.durationMs, scroll.current.clientWidth));
+                }
               }
+              setMediaTrackId(null);
+              setMediaPickerAny(false);
             }
-            setMediaTrackId(null);
-          }}/>;
-      })()}
+          }}
+        />
+      )}
       {trackSettingsForm && (onOpenTrackPanel
         ? trackSettingsTarget && createPortal(trackSettingsForm, trackSettingsTarget)
         : <DialogSurface asChild onClose={() => setTrackEditor(null)} aria-describedby={undefined} overlayClassName="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4">

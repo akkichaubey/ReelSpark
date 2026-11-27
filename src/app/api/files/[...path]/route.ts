@@ -70,6 +70,10 @@ export async function GET(
     else if (ext === '.jpg' || ext === '.jpeg') contentType = 'image/jpeg';
     else if (ext === '.png') contentType = 'image/png';
     else if (ext === '.webp') contentType = 'image/webp';
+    else if (ext === '.gif') contentType = 'image/gif';
+    else if (ext === '.avif') contentType = 'image/avif';
+    else if (ext === '.bmp') contentType = 'image/bmp';
+    else if (ext === '.ico') contentType = 'image/x-icon';
     else if (ext === '.srt') contentType = 'text/plain';
     else if (ext === '.ass') contentType = 'text/plain';
     else if (ext === '.json') contentType = 'application/json';

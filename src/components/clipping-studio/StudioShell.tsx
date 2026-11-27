@@ -145,7 +145,8 @@ export const StudioShell: React.FC<StudioShellProps> = ({ children }) => {
       const source = analysisProjects.find(project => `studio_${project.id}` === requestedProject);
       if (source) {
         setLinkError(null);
-        router.replace(studioProjectUrl(source.id, tabParam || 'media'));
+        const targetTab = tabParam && ['autocut', 'ai', 'timeline'].includes(tabParam) ? tabParam : 'autocut';
+        router.replace(studioProjectUrl(source.id, targetTab));
         return;
       }
       if (!analysisProjects.some(project => project.id === requestedProject)) {
@@ -214,9 +215,18 @@ export const StudioShell: React.FC<StudioShellProps> = ({ children }) => {
 
   // Synchronize tab from URL query param if present
   useEffect(() => {
-    if (!isLoading && tabParam && ['media', 'autocut', 'ai', 'timeline', 'merge', 'export'].includes(tabParam)) {
-      setActiveTab(tabParam as StudioTab);
-
+    if (!isLoading && tabParam) {
+      const normalizedTab: StudioTab | null =
+        tabParam === 'autocut' || tabParam === 'ai' || tabParam === 'timeline'
+          ? tabParam
+          : tabParam === 'media'
+            ? 'autocut'
+            : tabParam === 'merge' || tabParam === 'export'
+              ? 'timeline'
+              : null;
+      if (normalizedTab) {
+        setActiveTab(normalizedTab);
+      }
     }
   }, [tabParam, setActiveTab, isLoading, activeProject?.id]);
 
@@ -472,7 +482,9 @@ export const StudioShell: React.FC<StudioShellProps> = ({ children }) => {
                   if (!val) return;
                   setLinkError(null);
                   setLinkNotice(null);
-                  const targetUrl = studioProjectUrl(val, tabParam || (pathname === '/auto-cut' ? 'autocut' : 'media'));
+                  const fallbackTab = pathname === '/auto-cut' ? 'autocut' : 'ai';
+                  const validTab = tabParam && ['autocut', 'ai', 'timeline'].includes(tabParam) ? tabParam : fallbackTab;
+                  const targetUrl = studioProjectUrl(val, validTab);
                   router.push(pathname === '/auto-cut' ? targetUrl.replace('/clipping-studio', '/auto-cut') : targetUrl);
                 }}
               >

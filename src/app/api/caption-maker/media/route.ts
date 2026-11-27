@@ -11,6 +11,20 @@ import { d1Query } from '@/lib/cloudflare/d1';
 import { isStoragePathActive } from '@/lib/storage-runtime';
 import type { TimelineAsset } from '@/lib/timeline/model';
 
+const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.svg', '.gif', '.avif', '.bmp', '.ico', '.tiff', '.tif', '.heic', '.heif'];
+const VIDEO_EXTS = ['.mp4', '.mov', '.webm', '.mkv', '.avi'];
+const AUDIO_EXTS = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac'];
+const MEDIA_EXT_PATTERN = /\.(mp4|mov|webm|mkv|avi|mp3|wav|m4a|aac|ogg|flac|png|jpe?g|webp|svg|gif|avif|bmp|ico|tiff?|heic|heif)$/i;
+
+function classifyMediaExt(ext: string): { isImage: boolean; isVideo: boolean; isAudio: boolean } {
+  const normalized = ext.toLowerCase();
+  return {
+    isImage: IMAGE_EXTS.includes(normalized),
+    isVideo: VIDEO_EXTS.includes(normalized),
+    isAudio: AUDIO_EXTS.includes(normalized),
+  };
+}
+
 export async function GET(req: NextRequest) {
   const user = await getRequestUser(req);
   if (!user) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
@@ -22,6 +36,7 @@ export async function GET(req: NextRequest) {
     const seenUrls = new Set<string>();
     const seenContent = new Set<string>();
     const seenIds = new Set<string>();
+    const isAdmin = user.role === 'admin' || user.id === 'usr_admin';
 
     const getUniqueId = (baseId: string): string => {
       let id = baseId;
@@ -42,18 +57,15 @@ export async function GET(req: NextRequest) {
 
         const assetDir = path.join(captionMakerDir, entry.name);
         const ownerFile = path.join(assetDir, '.owner.json');
+        let owned = isAdmin;
         try {
           const ownerRaw = await fs.readFile(ownerFile, 'utf8');
           const owner = JSON.parse(ownerRaw);
-          if (owner.userId !== user.id && user.role !== 'admin' && user.id !== 'usr_admin') continue;
+          owned = isAdmin || owner.userId === user.id;
         } catch {
-          // If unreadable or missing owner: claim legacy asset for active user so it can be managed
-          if (user.id !== 'usr_admin') {
-            try {
-              await fs.writeFile(ownerFile, JSON.stringify({ userId: user.id }), 'utf8');
-            } catch {}
-          }
+          owned = isAdmin;
         }
+        if (!owned) continue;
 
         // Try reading cached .meta.json
         const metaFile = path.join(assetDir, '.meta.json');
@@ -64,10 +76,11 @@ export async function GET(req: NextRequest) {
 
         if (meta && meta.fileUrl && !seenUrls.has(meta.fileUrl)) {
           const fileName = meta.fileName || 'Media Asset';
-          const ext = path.extname(fileName).toLowerCase();
-          const isImage = ['.jpg', '.jpeg', '.png', '.webp', '.svg', '.gif', '.avif'].includes(ext);
-          const isVideo = ['.mp4', '.mov', '.webm', '.mkv', '.avi'].includes(ext);
-          const isAudio = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac'].includes(ext);
+          const nameClass = classifyMediaExt(path.extname(fileName));
+          const urlClass = classifyMediaExt(path.extname(meta.fileUrl));
+          const isImage = nameClass.isImage || urlClass.isImage;
+          const isVideo = nameClass.isVideo || urlClass.isVideo;
+          const isAudio = nameClass.isAudio || urlClass.isAudio;
           if (!isImage && !isVideo && !isAudio) continue;
 
           let fileSize = meta.fileSize || meta.size || 0;
@@ -83,18 +96,19 @@ export async function GET(req: NextRequest) {
 
           seenUrls.add(meta.fileUrl);
           const assetId = getUniqueId(meta.id || entry.name);
+          const mediaType = meta.mediaType || (isImage ? 'image' : isVideo ? 'video' : 'audio');
           assets.push({
             id: assetId,
             fileName,
             fileUrl: meta.fileUrl,
-            mediaType: meta.mediaType || (isImage ? 'image' : isVideo ? 'video' : 'audio'),
-            durationMs: Math.round((meta.duration || 3) * 1000),
+            mediaType,
+            durationMs: Math.round((meta.duration || (mediaType === 'image' ? 3 : 0)) * 1000),
             width: meta.width || 1080,
             height: meta.height || 1920,
             fitMode: 'cover',
             position: 'center',
             scale: 100,
-            hasAudio: meta.mediaType !== 'image',
+            hasAudio: mediaType !== 'image',
             isFavorite: Boolean(meta.isFavorite),
           });
           continue;
@@ -104,12 +118,9 @@ export async function GET(req: NextRequest) {
         try {
           const files = await fs.readdir(assetDir, { withFileTypes: true });
           const mediaFiles = files.filter(f => f.isFile() && !f.name.startsWith('.'));
-          const hasVideoFile = mediaFiles.some(f => ['.mp4', '.mov', '.webm', '.mkv', '.avi'].includes(path.extname(f.name).toLowerCase()));
+          const hasVideoFile = mediaFiles.some(f => classifyMediaExt(path.extname(f.name)).isVideo);
           for (const file of mediaFiles) {
-            const ext = path.extname(file.name).toLowerCase();
-            const isImage = ['.jpg', '.jpeg', '.png', '.webp', '.svg', '.gif', '.avif'].includes(ext);
-            const isVideo = ['.mp4', '.mov', '.webm', '.mkv', '.avi'].includes(ext);
-            const isAudio = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac'].includes(ext);
+            const { isImage, isVideo, isAudio } = classifyMediaExt(path.extname(file.name));
 
             if (!isImage && !isVideo && !isAudio) continue;
 
@@ -164,6 +175,11 @@ export async function GET(req: NextRequest) {
         );
         if (cloudResult.success && cloudResult.results) {
           for (const row of cloudResult.results) {
+            const parts = row.relative_path.split('/');
+            const folder = parts[1] || '';
+            if (parts[0] !== 'caption-maker' || !folder.startsWith('asset_') || folder.startsWith('asset_preview_')) {
+              continue;
+            }
             const fileName = path.basename(row.relative_path);
 
             // Skip internal extracted audio siblings or sync metadata
@@ -179,12 +195,10 @@ export async function GET(req: NextRequest) {
             if (seenUrls.has(fileUrl)) continue;
             seenUrls.add(fileUrl);
 
-            const ext = path.extname(row.relative_path).toLowerCase();
-            const isImage = ['.jpg', '.jpeg', '.png', '.webp', '.svg', '.gif', '.avif'].includes(ext);
-            const isVideo = ['.mp4', '.mov', '.webm', '.mkv', '.avi'].includes(ext);
+            const { isImage, isVideo, isAudio } = classifyMediaExt(path.extname(row.relative_path));
+            if (!isImage && !isVideo && !isAudio) continue;
             const mediaType = isImage ? 'image' : isVideo ? 'video' : 'audio';
 
-            const parts = row.relative_path.split('/');
             const rawAssetId = parts.length >= 2 ? parts[1] : `asset_${fileName}`;
             const assetId = getUniqueId(rawAssetId);
 
@@ -227,25 +241,12 @@ export async function DELETE(req: NextRequest) {
     const relative = decodeURIComponent(body.fileUrl.slice(11));
     if (relative.split(/[\\/]/).some(part => !part || part.startsWith('.')))
       return NextResponse.json({ error: 'Invalid media path' }, { status: 400 });
-    if (!/\.(mp4|mov|webm|mkv|mp3|wav|m4a|aac|ogg|flac|png|jpe?g|webp|gif|avif)$/i.test(relative))
+    if (!MEDIA_EXT_PATTERN.test(relative))
       return NextResponse.json({ error: 'Only media files can be deleted.' }, { status: 400 });
     const filename = resolveStoragePath(relative);
     const isAdmin = user.role === 'admin' || user.id === 'usr_admin';
     if (!isAdmin && !(await canReadMedia(user.id, filename))) {
-      // Auto-claim legacy unowned asset folder if owner file is missing
-      const safeFilename = path.resolve(filename);
-      const assetDir = path.dirname(safeFilename);
-      const ownerFile = path.join(assetDir, '.owner.json');
-      let claimed = false;
-      if (!fsSync.existsSync(ownerFile)) {
-        try {
-          await fs.writeFile(ownerFile, JSON.stringify({ userId: user.id }), 'utf8');
-          claimed = await canReadMedia(user.id, filename);
-        } catch {}
-      }
-      if (!claimed) {
-        return NextResponse.json({ error: 'Media unavailable or not owned by this account.' }, { status: 403 });
-      }
+      return NextResponse.json({ error: 'Media unavailable or not owned by this account.' }, { status: 403 });
     }
     const root = await fs.realpath(APP_CONFIG.storageRoot);
     const realFile = assertSafePath(await fs.realpath(filename), root);
@@ -261,11 +262,16 @@ export async function DELETE(req: NextRequest) {
     for (const file of files) {
       if (!isAdmin && !(await canReadMedia(user.id, file))) return NextResponse.json({ error: 'Media ownership check failed.' }, { status: 403 });
     }
+    let ownerUserId = user.id;
+    if (isAdmin) {
+      try {
+        const owner = JSON.parse(await fs.readFile(path.join(directory, '.owner.json'), 'utf8')) as { userId?: string };
+        if (owner.userId) ownerUserId = owner.userId;
+      } catch {}
+    }
     // Remove registered backups first so a later request cannot restore deleted bytes.
     for (const file of files) {
-      try {
-        await deletePrivateMedia(user.id, file);
-      } catch {}
+      await deletePrivateMedia(ownerUserId, file);
     }
     for (const file of files) await fs.unlink(file);
 
@@ -296,28 +302,22 @@ export async function PATCH(req: NextRequest) {
     if (relative.split(/[\\/]/).some(part => !part || part.startsWith('.'))) {
       return NextResponse.json({ error: 'Invalid media path.' }, { status: 400 });
     }
+    if (!MEDIA_EXT_PATTERN.test(relative)) {
+      return NextResponse.json({ error: 'Only media assets can be updated.' }, { status: 400 });
+    }
 
     const filename = resolveStoragePath(relative);
     const isAdmin = user.role === 'admin' || user.id === 'usr_admin';
     if (!isAdmin && !(await canReadMedia(user.id, filename))) {
-      // Auto-claim legacy unowned asset folder if owner file is missing
-      const safeFilename = path.resolve(filename);
-      const assetDir = path.dirname(safeFilename);
-      const ownerFile = path.join(assetDir, '.owner.json');
-      let claimed = false;
-      if (!fsSync.existsSync(ownerFile)) {
-        try {
-          await fs.writeFile(ownerFile, JSON.stringify({ userId: user.id }), 'utf8');
-          claimed = await canReadMedia(user.id, filename);
-        } catch {}
-      }
-      if (!claimed) {
-        return NextResponse.json({ error: 'Media unavailable or not owned by this account.' }, { status: 403 });
-      }
+      return NextResponse.json({ error: 'Media unavailable or not owned by this account.' }, { status: 403 });
     }
 
     const root = await fs.realpath(APP_CONFIG.storageRoot);
     const realFile = assertSafePath(await fs.realpath(filename), root);
+    const parts = path.relative(root, realFile).split(path.sep);
+    if (!(parts.length === 3 && parts[0] === 'caption-maker' && /^asset_[a-zA-Z0-9_-]+$/.test(parts[1]) && !parts[1].startsWith('asset_preview_'))) {
+      return NextResponse.json({ error: 'Only uploaded library assets can be updated.' }, { status: 400 });
+    }
     const assetDir = path.dirname(realFile);
     const metaFile = path.join(assetDir, '.meta.json');
 
@@ -335,12 +335,16 @@ export async function PATCH(req: NextRequest) {
       };
     }
 
-    // Handle Rename
+    // Handle Rename (preserve original extension when name has dots like "Clip v1.2")
     if (typeof body.fileName === 'string' && body.fileName.trim()) {
-      const cleanName = body.fileName.trim();
-      const originalExt = path.extname(meta.fileName || realFile).toLowerCase();
-      const newExt = path.extname(cleanName).toLowerCase();
-      meta.fileName = newExt ? cleanName : `${cleanName}${originalExt}`;
+      const cleanName = body.fileName.trim().slice(0, 200);
+      if (/[\\/]/.test(cleanName)) {
+        return NextResponse.json({ error: 'File name cannot contain slashes.' }, { status: 400 });
+      }
+      const originalExt = path.extname(meta.fileName || realFile).toLowerCase() || path.extname(realFile).toLowerCase();
+      meta.fileName = originalExt && !cleanName.toLowerCase().endsWith(originalExt)
+        ? `${cleanName}${originalExt}`
+        : cleanName;
     }
 
     // Handle Favorite Toggle

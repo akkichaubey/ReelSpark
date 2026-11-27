@@ -1203,7 +1203,7 @@ const AutoCutWorkspace: React.FC<{ visible: boolean; draftKey: string | null; du
                 type="button"
                 variant="outline"
                 disabled={isAnalyzing || isOpening || uploadProgress !== null}
-                onClick={() => activeProject ? videoInputRef.current?.click() : setActiveTab('media')}
+                onClick={() => activeProject ? videoInputRef.current?.click() : setActiveTab('autocut')}
                 className="inline-flex items-center gap-2 border-zinc-700 bg-zinc-950/80 hover:bg-zinc-800 hover:text-white text-xs font-semibold px-4 py-2 rounded-xl transition-all cursor-pointer shadow-sm"
               >
                 <Upload className="w-3.5 h-3.5 text-amber-400" />

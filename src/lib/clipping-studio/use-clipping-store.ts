@@ -149,8 +149,8 @@ interface ClippingStudioState {
 }
 
 export const useClippingStore = create<ClippingStudioState>((set, get) => ({
-  activeTab: 'media',
-  setActiveTab: (tab) => set({ activeTab: tab }),
+  activeTab: 'autocut',
+  setActiveTab: (tab) => set({ activeTab: tab === 'media' ? 'autocut' : tab === 'merge' || tab === 'export' ? 'timeline' : tab }),
 
   projects: [],
   activeProject: null,
@@ -274,7 +274,7 @@ export const useClippingStore = create<ClippingStudioState>((set, get) => ({
       currentTimeMs: 0,
       inPointMs: 0,
       outPointMs: 60000,
-      activeTab: 'media',
+      activeTab: 'autocut',
     }));
     return newProj;
   },
@@ -297,7 +297,7 @@ export const useClippingStore = create<ClippingStudioState>((set, get) => ({
         canUndo: false,
         canRedo: false,
         hasCrashRecovery: hasCrash,
-        activeTab: 'media',
+        activeTab: 'autocut',
       });
     }
   },
@@ -444,7 +444,7 @@ export const useClippingStore = create<ClippingStudioState>((set, get) => ({
         activeProject: nextActive,
         selectedAssetId: nextActive?.mediaAssets[0]?.id || null,
         selectedClipId: null,
-        activeTab: 'media',
+        activeTab: 'autocut',
       };
     });
     return null;

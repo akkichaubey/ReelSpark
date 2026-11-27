@@ -175,6 +175,10 @@ function CaptionMakerPageContent() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
+      if (!user) {
+        if (!cancelled) setUserMediaLibrary([]);
+        return;
+      }
       try {
         const response = await fetch('/api/caption-maker/media', { cache: 'no-store' });
         if (!response.ok) return;
@@ -189,7 +193,7 @@ function CaptionMakerPageContent() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [user]);
   const [autosaveStatus, setAutosaveStatus] = useState<'saved' | 'saving' | 'idle'>('saved');
   const [crashRecoverySnapshot, setCrashRecoverySnapshot] = useState<ProjectSnapshot | null>(null);
   const isInitialMount = useRef<boolean>(true);
@@ -2971,7 +2975,7 @@ function CaptionMakerPageContent() {
       {/* BOTTOM SECTION: Full Interactive Scrubber & Audio Waveform Timeline */}
       {savedReelLoadError ? <div role="alert" className="bg-red-950 px-4 py-3 text-sm text-red-200">{savedReelLoadError} · <a href="/saved-reels">Return to Saved Reels</a></div> : (!savedReelId || savedReelSession) && <SavedReelActions project={project} session={savedReelSession} onUpdateProject={updates => updateProjectWithHistory(previous => ({ ...previous, ...updates, updatedAt: new Date().toISOString() }))} onSaved={(reel) => { setSavedReelSession(reel); setProject(previous => previous === project ? reel.project : previous); if (!savedReelId) router.push(`/reel-maker?savedReel=${encodeURIComponent(reel.id)}`); }} />}
       <footer className="shrink-0">
-        <ProfessionalTimeline project={project} userMediaLibrary={userMediaLibrary} currentTime={currentTime} isPlaying={isPlaying} onSeek={handleSeek} onTogglePlay={togglePlay} onUndo={undo} onRedo={redo} canUndo={historyIndex > 0} canRedo={historyIndex < history.length - 1} onTrimChange={handleTrimChange} onOpenSmartEditor={() => setIsSmartEditorOpen(true)}
+        <ProfessionalTimeline project={project} userMediaLibrary={userMediaLibrary} onLibraryMutated={fetchUserMediaLibrary} currentTime={currentTime} isPlaying={isPlaying} onSeek={handleSeek} onTogglePlay={togglePlay} onUndo={undo} onRedo={redo} canUndo={historyIndex > 0} canRedo={historyIndex < history.length - 1} onTrimChange={handleTrimChange} onOpenSmartEditor={() => setIsSmartEditorOpen(true)}
           trackSettingsTarget={trackSettingsTarget}
           onOpenTrackPanel={kind => { setTrackPanel(kind); setCompactPanel('media'); }}
           thumbnailCoverUrl={thumbnailCover.url} thumbnailCoverError={thumbnailCover.error} onEditThumbnail={handleEditThumbnailCover}
@@ -2983,8 +2987,11 @@ function CaptionMakerPageContent() {
           const previous = editingSnapshot.current.project;
           const asset = projectTimelineAssets(previous).find(asset => asset.id === assetId) || userMediaLibrary.find(asset => asset.id === assetId);
           if (!asset) throw new Error('Media is no longer available.');
-          // Validate linked-track locks before deleting any stored bytes.
-          removeReelMedia(previous, assetId);
+          // Validate linked-track locks for every reference matching this media before deleting bytes.
+          let simulated = removeReelMedia(previous, assetId);
+          for (const item of projectTimelineAssets(previous)) {
+            if (item.fileUrl === asset.fileUrl) simulated = removeReelMedia(simulated, item.id);
+          }
           const response = await fetch('/api/caption-maker/media', {
             method: 'DELETE', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ fileUrl: asset.fileUrl }),
@@ -3205,25 +3212,42 @@ function CaptionMakerPageContent() {
           onDelete={async (assetId) => {
             const asset = allImageAssets.find((a) => a.id === assetId);
             if (!asset) return;
-            if (project.image?.id === assetId || project.image?.fileUrl === asset.fileUrl) {
-              updateProjectWithHistory((prev) => ({
-                ...prev,
+            const previous = editingSnapshot.current.project;
+            let simulated = removeReelMedia(previous, assetId);
+            for (const item of projectTimelineAssets(previous)) {
+              if (item.fileUrl === asset.fileUrl) simulated = removeReelMedia(simulated, item.id);
+            }
+            const response = await fetch('/api/caption-maker/media', {
+              method: 'DELETE',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ fileUrl: asset.fileUrl }),
+            });
+            const result = await response.json().catch(() => null);
+            if (!response.ok || !result?.success) {
+              throw new Error(result?.error || 'Failed to delete image from library.');
+            }
+            const deleted = new Set<string>(result.deletedUrls || [asset.fileUrl]);
+            let next = editingSnapshot.current.project;
+            for (const item of projectTimelineAssets(next)) {
+              if (deleted.has(item.fileUrl)) next = removeReelMedia(next, item.id);
+            }
+            if (next.image?.id === assetId || deleted.has(next.image?.fileUrl || '')) {
+              next = {
+                ...next,
                 image: undefined,
-                thumbnailSettings: prev.thumbnailSettings
-                  ? { ...prev.thumbnailSettings, customBgUrl: undefined }
+                thumbnailSettings: next.thumbnailSettings
+                  ? { ...next.thumbnailSettings, customBgUrl: undefined }
                   : undefined,
                 updatedAt: new Date().toISOString(),
-              }));
+              };
             }
-            try {
-              await fetch('/api/caption-maker/media', {
-                method: 'DELETE',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ fileUrl: asset.fileUrl }),
-              });
-              fetchUserMediaLibrary();
-            } catch {}
+            editingSnapshot.current = { project: next, index: 0 };
+            setProject(next);
+            setHistory([next]);
+            setHistoryIndex(0);
+            fetchUserMediaLibrary();
           }}
+          onToggleFavorite={fetchUserMediaLibrary}
           onClose={() => setIsThumbnailMediaPickerOpen(false)}
         />
       )}

@@ -436,7 +436,6 @@ function MediaLibraryPageContent() {
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
             {filteredAssets.map((asset, index) => {
               const Icon = asset.mediaType === 'audio' ? Music : asset.mediaType === 'video' ? Film : ImageIcon;
-              const isThisDeleting = isDeleting && assetToDelete?.id === asset.id;
 
               return (
                 <div

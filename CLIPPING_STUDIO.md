@@ -170,7 +170,6 @@ npm run dev
   - 30-step Undo / Redo history engine with keyboard shortcuts (`Ctrl+Z`, `Ctrl+Y`, `Ctrl+Shift+Z`).
   - Missing file relinking: Safely updates file paths while keeping all dependent clips and recipes 100% valid.
 - **Phase 6 & 7 (Completed)**:
-  - End-to-end integration across all 5 studio tabs: Dashboard, Media Library, Timeline & Clips, Merge Studio, Export Queue.
-  - Strict preservation of existing functionality outside Clip Finder: `/caption-maker` and `/social-post` are 100% preserved and untouched.
+  - Active Studio shell (`StudioShell.tsx`) hosts **AI Auto Cut**, **AI Moments**, and **Timeline & Clips** (standalone account media management moved to `/media-library`). Legacy `?tab=media` links default to `autocut` and `?tab=merge` / `?tab=export` route to `timeline`.
+  - Strict preservation of existing functionality outside Clip Finder: `/caption-maker` (`/reel-maker`) and `/social-post` remain isolated.
   - Switcher banner allows toggling between the Professional Clipping Studio and AI Speech Discovery & Moments explorer.
-  - Full 63-test regression suite passing with zero build errors.
