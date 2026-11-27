@@ -728,8 +728,13 @@ export function ProfessionalTimeline({
           nextTracks = [targetTrack, ...nextTracks];
         }
 
-        // When audio_only, ensure an overlay or video track also exists so user can add background visuals
-        if (mode === "audio_only") {
+        // When uploading audio or audio_only, switch empty Main video track to audio_only so user can add background visuals
+        if (targetKind === "audio") {
+          nextTracks = nextTracks.map((t) =>
+            t.kind === "video" && !timeline.clips.some((c) => c.trackId === t.id)
+              ? { ...t, mainVideoMode: "audio_only" as const }
+              : t,
+          );
           const hasVisualTrack = nextTracks.some((t) => ["video", "overlay"].includes(t.kind));
           if (!hasVisualTrack) {
             const bgTrack = {

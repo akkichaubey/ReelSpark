@@ -3039,8 +3039,15 @@ function CaptionMakerPageContent() {
 
           updateProjectWithHistory(previous => {
             let nextAudio = previous.audio;
-            if (voiceAsset && (!previous.audio || previous.audio.fileUrl === '/sample-audio.mp3' || previous.audio.id !== voiceAsset.id)) {
-              const audioId = voiceAsset.id.startsWith('aud_') ? voiceAsset.id : `aud_${voiceAsset.id}`;
+            if (
+              voiceAsset &&
+              (!previous.audio ||
+                previous.audio.fileUrl === '/sample-audio.mp3' ||
+                (previous.audio.id !== voiceAsset.id && previous.audio.id !== `aud_${voiceAsset.id}`))
+            ) {
+              const audioId = voiceAsset.mediaType === 'video' && !voiceAsset.id.startsWith('aud_')
+                ? `aud_${voiceAsset.id}`
+                : voiceAsset.id;
               nextAudio = {
                 id: audioId,
                 fileUrl: voiceAsset.fileUrl,
@@ -3048,7 +3055,7 @@ function CaptionMakerPageContent() {
                 fileName: voiceAsset.fileName || 'Voice Audio',
                 fileSize: (voiceAsset as any).fileSize || 0,
                 duration: voiceAsset.durationMs ? voiceAsset.durationMs / 1000 : (previous.audio?.duration || 30),
-                format: 'MP3',
+                format: voiceAsset.fileUrl.split('.').pop()?.toUpperCase() || 'MP3',
                 sourceType: voiceAsset.mediaType === 'video' ? 'video' : 'audio',
                 sourceVideo: videoAsset && videoAsset.mediaType === 'video' ? {
                   id: videoAsset.id,

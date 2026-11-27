@@ -14,14 +14,15 @@ check. The standalone regression and browser suites were removed.
 
 ## Historical QA
 
-### Reel Maker audio/video selection, Media API & Studio routing — 2026-11-27
+### Reel Maker audio/video selection, Media API & Studio routing — 2026-11-28
 
-- **PASS** `npm run typecheck` (`tsc --noEmit`): 0 errors.
-- **PASS** `npm run lint` (`eslint`): 0 errors, 190 pre-existing warnings (`0` warnings/errors in modified files except pre-existing warnings in `caption-maker/page.tsx` and `AutoCutStudio.tsx`).
-- **PASS** `npm run build` (`next build`): Turbopack build compiled in 39.8s, TypeScript finished in 22.3s, 59/59 static pages generated (`theme.css` build passes on Next `16.4.6`).
-- **PASS** Timeline routing & Media API regression script (`verify-fixes.ts`): audio routing from empty `Main video` to `audio` track + `audio_only` video mode, linked video+audio placement, locked-track `removeReelMedia` pre-check, and dot-containing rename extension preservation.
-- **PASS (partial UI)** Live browser check on `http://localhost:3000/reel-maker` (signed-in `Test User` at `1280×800`): verified `Upload Video / Audio` and `Choose Media` controls on empty `Main video`, verified `TimelineMediaPicker` opens as `"Choose or Upload Video, Audio, or Image"` with `All`, `Favorites`, `Videos`, `Images`, `Audio` filters and closes cleanly with zero console errors.
-- **NOT RUN** Signed-out `/reel-maker` network check, end-to-end device file upload/render via browser, responsive `375px`/light-theme browser pass, and Linux container build (`Dockerfile` / `verify:linux-render`).
+- **PASS** Isolated API & timeline integration tests (`integration-tests.ts`, 9/9 assertions): anonymous 401 guard, cross-account 403 isolation without `.owner.json` auto-claiming, `PATCH` scope guard outside `caption-maker/asset_*`, `asset_preview_*` exclusion, dot-containing rename (`Clip v1.2` -> `Intro v1.2.mp4`) staying listed on `GET`, slash rename 400 rejection, `DELETE` removal, audio/video timeline routing, and locked-track `removeReelMedia` pre-check.
+- **PASS** End-to-end browser verification on `http://localhost:3000` (signed-in `Test User` across desktop `1280×800` and mobile `375×812`, dark & light modes):
+  - `/reel-maker`: uploaded synthetic `.mp3` audio via `Choose Media` on empty `Main video` (routed to `Main audio / Voice`, `Main video` switched to `Audio Only Active`, zero compatibility error); uploaded synthetic `.mp4` video via `Upload Video / Audio` -> `Video Import Mode` -> `1. Video + Original Audio` (placed on both `Main video` and `Main audio / Voice`); toggled favorite star reactively (`Favorites (1)` -> `Favorites (2)`); selected existing `.mp3` from `Choose Media` onto timeline without error; tested dark/light theme switching and `375×812` mobile viewport.
+  - `/media-library`: renamed `test-clip.mp4` to `Clip v1.2`, reloaded to confirm `Clip v1.2.mp4` remained visible, and deleted test assets via the delete confirmation modal.
+  - `/clipping-studio?tab=media`, `/clipping-studio?tab=export`, `/auto-cut`: verified non-blank Studio shell rendering (`AI Auto Cut`, `AI Moments`, `Timeline & Clips`).
+- **PASS** `npm run typecheck`, `npm run lint` (0 errors, 190 warnings), and `npm run build` (`next build`, 59/59 routes).
+- **NOT RUN** Signed-out `/reel-maker` network check, full Remotion MP4 export via browser, and Linux container build (`Dockerfile` / `verify:linux-render`).
 
 ### Planner — 2026-11-18
 

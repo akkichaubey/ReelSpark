@@ -9,10 +9,10 @@ Related hardening in this update:
 - `caption-maker` checks locked-track references for all matching `fileUrl` items before calling `DELETE /api/caption-maker/media`, surfaces thumbnail picker deletion failures, and gates library pre-fetching on an authenticated session.
 - `GET/PATCH/DELETE /api/caption-maker/media` removes `.owner.json` auto-claiming, rejects `PATCH` outside `caption-maker/asset_*`, preserves original file extensions when renaming titles containing dots, excludes `asset_preview_*` from the D1 cloud query, and propagates `deletePrivateMedia` errors rather than leaving orphaned cloud backups.
 
-Verification (2026-11-27):
-- **PASS** `npm run typecheck`, `npm run lint` (0 errors), `npm run build` (59/59 routes), and timeline routing/lock/rename unit assertions.
-- **PASS (partial UI)** Live browser inspection on `/reel-maker` (`1280×800`) confirmed `Upload Video / Audio`, `Choose Media`, and the unlocked audio/video/image picker modal open/close without console errors.
-- **NOT RUN** Interactive device upload/drag-drop, Audio/Video/Caption playback/export E2E in browser, and Linux container render.
+Verification (2026-11-28):
+- **PASS** `npm run typecheck`, `npm run lint` (0 errors), `npm run build` (59/59 routes), and 9/9 isolated API/timeline integration assertions (`GET`/`PATCH`/`DELETE /api/caption-maker/media`, timeline audio/video routing, locked-track pre-check).
+- **PASS** End-to-end browser tests on `/reel-maker`, `/media-library`, `/clipping-studio?tab=media|export`, and `/auto-cut` across desktop (`1280×800`), mobile (`375×812`), and dark/light themes: verified real `.mp3` upload via `Choose Media` on empty `Main video`, real `.mp4` upload via `Upload Video / Audio` + `Video Import Mode`, choosing existing `.mp3` from library, reactive favorite toggle, dot-containing rename persistence, and clean deletion.
+- **NOT RUN** Signed-out `/reel-maker` network check, full Remotion MP4 export via browser, and Linux container render.
 
 ## Audio Only background picker (2026-11-18)
 
